@@ -189,14 +189,16 @@ dz.addEventListener('drop',e=>handle(e.dataTransfer.files[0]));
 function filler(){
   if(document.getElementById('cf-panel'))return;
   const p=document.createElement('div');p.id='cf-panel';
-  p.style.cssText='position:fixed;right:12px;bottom:12px;z-index:2147483647;background:#fff;color:#000;border:2px solid #06307a;border-radius:10px;padding:10px;width:280px;font:13px sans-serif;box-shadow:0 4px 20px #0006';
-  p.innerHTML='<b>Cluster Filler</b><a id="cf-x" style="float:right;cursor:pointer">&#10005;</a><textarea id="cf-t" rows="4" style="width:100%;margin:6px 0" placeholder="Paste copied data here"></textarea><select id="cf-p" style="width:60%"></select> <button id="cf-go" style="padding:4px 12px">Fill</button><div id="cf-m" style="margin-top:6px"></div>';
+  p.style.cssText='position:fixed;right:12px;bottom:12px;z-index:2147483647;background:#fff;color:#000;border:2px solid #06307a;border-radius:10px;padding:10px;width:290px;font:13px sans-serif;box-shadow:0 4px 20px #0006';
+  p.innerHTML='<b>Cluster Filler</b><a id="cf-x" style="float:right;cursor:pointer">&#10005;</a><textarea id="cf-t" rows="3" style="width:100%;margin:6px 0" placeholder="Paste copied data here"></textarea><select id="cf-p" style="width:58%"></select> <button id="cf-go" style="padding:4px 12px">Fill</button><div id="cf-m" style="margin-top:6px"></div>';
   document.body.appendChild(p);
   const $=id=>document.getElementById(id),msg=t=>{$('cf-m').textContent=t},sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  const txt=n=>(n.innerText||n.textContent||'').trim();
   let D=null;
   $('cf-x').onclick=()=>p.remove();
-  $('cf-t').oninput=()=>{try{D=JSON.parse($('cf-t').value);$('cf-p').innerHTML=Object.keys(D.plots).map(k=>'<option>'+k+'</option>').join('');msg('Loaded '+Object.keys(D.plots).length+' plots')}catch(e){msg('Not valid data')}};
+  $('cf-t').oninput=()=>{try{D=JSON.parse($('cf-t').value);const ks=Object.keys(D.plots).filter(k=>k!=='K');$('cf-p').innerHTML='<option value="*">All side plots</option>'+ks.map(k=>'<option>'+k+'</option>').join('');msg('Loaded: '+ks.join(', '))}catch(e){msg('Not valid data')}};
   const setV=(el,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,v);['input','change','blur'].forEach(e=>el.dispatchEvent(new Event(e,{bubbles:true})))};
+  const fire=(el,types)=>types.forEach(t=>el.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,view:window})));
   const kind=el=>{
     let t=(el.placeholder||el.getAttribute('aria-label')||el.name||el.id||'');
     if(el.labels&&el.labels[0])t+=' '+el.labels[0].textContent;
@@ -220,6 +222,7 @@ function filler(){
     });
     return res;
   };
+  const side=()=>cards().find(x=>x.key!=='K');
   const rowsOf=card=>{
     const rows=[];let r={};
     [...card.querySelectorAll('input')].forEach(el=>{
@@ -230,24 +233,52 @@ function filler(){
     if(Object.keys(r).length)rows.push(r);
     return rows;
   };
-  $('cf-go').onclick=async()=>{
-    if(!D)return msg('Paste the data first');
-    const key=$('cf-p').value,list=D.plots[key];
-    const c=cards().find(x=>x.key===key);
-    if(!c)return msg('Select '+key+' in the Side Plot dropdown first');
-    let done=0;
+  const pick=async key=>{
+    const c=side();
+    if(!c)return false;
+    if(c.key===key)return true;
+    const sel=[...c.card.querySelectorAll('select')].find(s=>[...s.options].some(o=>o.text.trim()===key));
+    if(sel){
+      const o=[...sel.options].find(o=>o.text.trim()===key);
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(sel,o.value);
+      sel.dispatchEvent(new Event('input',{bubbles:true}));sel.dispatchEvent(new Event('change',{bubbles:true}));
+    }else{
+      const trg=c.card.querySelector('[role="combobox"],[aria-haspopup="listbox"],.mat-select,.MuiSelect-select')||[...c.card.querySelectorAll('div,span,button')].find(e=>c.key&&e.children.length<=2&&txt(e)===c.key);
+      if(!trg)return false;
+      fire(trg,['mousedown','mouseup','click']);
+      await sleep(450);
+      const opt=[...document.querySelectorAll('[role="option"],li,mat-option,option')].find(e=>txt(e)===key&&!p.contains(e));
+      if(!opt)return false;
+      fire(opt,['mousedown','mouseup','click']);
+    }
+    for(let i=0;i<24;i++){await sleep(250);const n=side();if(n&&n.key===key)return true}
+    return false;
+  };
+  const fillPlot=async key=>{
+    const list=D.plots[key];
+    if(!await pick(key))return key+': could not select it, choose it by hand then press Fill';
+    let done=0,skip=0;
     for(const it of list){
-      let row=rowsOf(c.card).find(r=>r.sv&&!r.sv.value);
+      const c=side(),rows=rowsOf(c.card);
+      if(rows.some(r=>r.sv&&r.sv.value.trim()===it.s&&(!r.sd||r.sd.value.trim()===it.sd))){skip++;continue}
+      let row=rows.find(r=>r.sv&&!r.sv.value);
       if(!row){
-        if(c.btn.disabled)return msg('Add Row is disabled. Filled '+done+' of '+list.length);
-        c.btn.click();await sleep(500);
-        row=rowsOf(c.card).find(r=>r.sv&&!r.sv.value);
-        if(!row)return msg('Could not find the new row. Filled '+done);
+        if(c.btn.disabled)return key+': Add Row is disabled after '+done+' rows';
+        c.btn.click();await sleep(550);
+        row=rowsOf(side().card).find(r=>r.sv&&!r.sv.value);
+        if(!row)return key+': new row not found after '+done+' rows';
       }
       setV(row.sv,it.s);if(row.sd)setV(row.sd,it.sd);if(row.a)setV(row.a,it.a);if(row.e)setV(row.e,it.a);
-      done++;await sleep(150);
+      done++;await sleep(200);
     }
-    msg('Filled '+done+' rows into '+key+'. Check the total.');
+    return key+': '+done+' filled'+(skip?', '+skip+' already there':'');
+  };
+  $('cf-go').onclick=async()=>{
+    if(!D)return msg('Paste the data first');
+    const v=$('cf-p').value,keys=v==='*'?Object.keys(D.plots).filter(k=>k!=='K'):[v];
+    const out=[];
+    for(const k of keys){msg('Filling '+k+'…');out.push(await fillPlot(k));await sleep(600)}
+    msg(out.join(' | '));
   };
 }
 $('bml').href='javascript:'+encodeURIComponent('('+filler.toString()+')()');
