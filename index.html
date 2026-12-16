@@ -121,10 +121,12 @@ async function handle(file){
 
 function load(text){
   D=parse(text);
+  let n=0;D.plots.forEach(p=>{if(p.id==='K')p.dir='K';else{p.dir='SENW'[n%4];n++}});
   if(!D.plots.length){$('status').textContent='No survey numbers found. Check the file is the Cluster Details page.';return;}
   const n=D.plots.reduce((a,p)=>a+p.rows.length,0);
   $('status').textContent='Found '+D.plots.length+' plots and '+n+' survey rows. Check the totals, fix anything marked red.';
-  $('meta').innerHTML='<span>Village: <b>'+(D.village||'?')+'</b></span><span>Cluster: <b>'+(D.cluster||'?')+'</b></span>';
+  $('meta').innerHTML='<span>Village: <b>'+(D.village||'?')+'</b></span><span>Cluster: <b>'+(D.cluster||'?')+'</b></span><span>Side plot number: <select id="sfx"><option>1</option><option>2</option><option>3</option><option>4</option><option value="">none</option></select></span>';
+  $('sfx').onchange=sync;
   render();$('bm').hidden=false;
 }
 
@@ -132,8 +134,7 @@ function render(){
   const out=$('out');out.innerHTML='';
   D.plots.forEach((pl,pi)=>{
     const box=document.createElement('div');box.className='plot';
-    box.innerHTML='<div class="ph"><span>'+pl.id+' &rarr; direction</span><input value="'+pl.dir+'" aria-label="Direction"><span class="tot"></span></div><table><thead><tr><th>Survey No</th><th>Sub Div</th><th>Area (cents)</th><th></th></tr></thead><tbody></tbody></table><button class="sec">Add row</button>';
-    box.querySelector('.ph input').oninput=e=>{pl.dir=e.target.value.trim().toUpperCase();sync()};
+    box.innerHTML='<div class="ph"><span>'+pl.id+' &rarr; <b class="dl"></b></span><span class="tot"></span></div><table><thead><tr><th>Survey No</th><th>Sub Div</th><th>Area (cents)</th><th></th></tr></thead><tbody></tbody></table><button class="sec">Add row</button>';
     const tb=box.querySelector('tbody');
     const draw=()=>{
       tb.innerHTML='';
@@ -166,12 +167,17 @@ function upd(pi){
   else el.innerHTML='<span class="bad">Total '+s+' but PDF says '+exp.toFixed(2)+'</span>';
 }
 
+const sfx=()=>$('sfx')?$('sfx').value:'1';
+const key=p=>p.dir==='K'?'K':p.dir+sfx();
 function payload(){
   const plots={};
-  D.plots.forEach(p=>{plots[p.dir||p.id]=p.rows.filter(r=>r.s).map(r=>({s:r.s,sd:r.sd,a:r.a}))});
+  D.plots.forEach(p=>{plots[key(p)]=p.rows.filter(r=>r.s).map(r=>({s:r.s,sd:r.sd,a:r.a}))});
   return JSON.stringify({village:D.village,cluster:D.cluster,plots});
 }
-function sync(){$('json').value=payload()}
+function sync(){
+  D.plots.forEach(p=>{const b=p._box&&p._box.querySelector('.dl');if(b)b.textContent=p.dir==='K'?'K (already on portal)':key(p)});
+  $('json').value=payload();
+}
 
 $('copy').onclick=async()=>{
   sync();
