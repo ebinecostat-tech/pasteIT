@@ -121,7 +121,7 @@ async function handle(file){
 
 function load(text){
   D=parse(text);
-  let n=0;D.plots.forEach(p=>{if(p.id==='K')p.dir='K';else{p.dir='SENW'[n%4];n++}});
+  let q=0;D.plots.forEach(p=>{if(p.id==='K')p.dir='K';else{p.dir='SENW'[q%4];q++}});
   if(!D.plots.length){$('status').textContent='No survey numbers found. Check the file is the Cluster Details page.';return;}
   const n=D.plots.reduce((a,p)=>a+p.rows.length,0);
   $('status').textContent='Found '+D.plots.length+' plots and '+n+' survey rows. Check the totals, fix anything marked red.';
