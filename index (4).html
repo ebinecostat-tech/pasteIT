@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cluster Filler</title>
+<style>
+:root{--bg:#f3f6fb;--card:#fff;--ink:#14213d;--mute:#5b6b85;--line:#d5deec;--navy:#06307a;--ok:#1b8a3a;--bad:#c0392b;--acc:#2f9e44}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1628;--card:#142038;--ink:#e8eefb;--mute:#93a3c0;--line:#27385c;--navy:#0a3a8f;--ok:#4cc16a;--bad:#ff7b6b;--acc:#3fbf5a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:900px;margin:0 auto;padding:20px 16px 60px}
+h1{margin:0 0 4px;font-size:26px}
+p.sub{margin:0 0 18px;color:var(--mute)}
+#drop{display:block;border:2px dashed var(--navy);border-radius:12px;padding:30px 16px;text-align:center;cursor:pointer;background:var(--card)}
+#drop.over{background:var(--line)}
+#drop input{display:none}
+#drop b{font-size:17px}
+#status{margin:12px 0;color:var(--mute)}
+.meta{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+.meta span{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+.plot{background:var(--card);border:1px solid var(--line);border-radius:10px;margin:14px 0;overflow:hidden}
+.ph{background:var(--navy);color:#fff;display:flex;align-items:center;gap:10px;padding:8px 12px;flex-wrap:wrap}
+.ph input{width:64px;font:inherit;font-weight:700;text-align:center;border-radius:6px;border:0;padding:3px}
+.ph .tot{margin-left:auto;font-weight:600}
+.ph .bad{color:#ffb4a8}
+.ph .good{color:#9df0b0}
+table{width:100%;border-collapse:collapse}
+td,th{padding:5px 8px;text-align:left}
+th{color:var(--mute);font-weight:600;font-size:13px;border-bottom:1px solid var(--line)}
+td input{width:100%;font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+td.x{width:36px}
+td.x button{border:0;background:none;color:var(--bad);font-size:18px;cursor:pointer}
+button.go,a.go{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}
+button.sec{background:none;border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:3px 10px;cursor:pointer;margin:6px 8px}
+#bm{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-top:22px}
+#bm ol{margin:8px 0 0;padding-left:20px}
+textarea{width:100%;font:12px monospace;margin-top:8px;min-height:90px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px}
+details{margin-top:18px;color:var(--mute)}
+</style>
+</head>
+<body>
+<main>
+<h1>Cluster Filler</h1>
+<p class="sub">Upload the Cluster PDF (or a clear photo of it). Plots, survey numbers and areas are read for you.</p>
+
+<label id="drop"><input type="file" id="f" accept=".pdf,image/*"><b>Choose or drop the Cluster page</b><br><span style="color:var(--mute)">PDF works best. Photos are read with OCR and need checking.</span></label>
+<div id="status"></div>
+<div id="meta" class="meta"></div>
+<div id="out"></div>
+
+<section id="bm" hidden>
+  <button class="go" id="copy">Copy data for autofill</button>
+  <span id="copied" style="margin-left:8px;color:var(--ok)"></span>
+  <ol>
+    <li>Drag this button to your bookmarks bar once: <a class="go" id="bml" href="#">Cluster Filler</a></li>
+    <li>Open the cluster page on the AIDEA portal, then click the bookmark.</li>
+    <li>Paste the copied data into the box that appears, pick a plot (K, S1, E1, N1, W1) and press Fill.</li>
+    <li>On the portal, select the same side plot in its dropdown first. Filling adds rows and enters survey no, sub div, area and enumerated area.</li>
+  </ol>
+  <textarea id="json" hidden readonly></textarea>
+</section>
+
+<details><summary>Paste text instead</summary>
+<textarea id="paste" placeholder="Paste the text of the cluster page here"></textarea>
+<button class="go" id="pb" style="margin-top:6px">Read text</button></details>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.0.5/tesseract.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let D=null;
+
+function parse(text){
+  const full=text.replace(/\u00a0/g,' ');
+  const cut=full.search(/Agricultural\s+year/i);
+  const t=(cut>0?full.slice(0,cut):full).split(/\s+/).filter(Boolean);
+  const plots=[];let cur=null;
+  for(let i=0;i<t.length;i++){
+    const w=t[i];
+    if(/^(K|R\d+)$/.test(w)){cur={id:w,dir:'',rows:[]};plots.push(cur);continue;}
+    if(cur&&/^\d+(\/[\dA-Za-z]+)*$/.test(w)&&/^\d+\.\d+$/.test(t[i+1]||'')){
+      const p=w.split('/');
+      cur.rows.push({s:p[0],sd:p.slice(1).join('/'),a:t[i+1]});
+      if(/^[SENW]\d*$/.test(t[i+2]||'')&&!cur.dir)cur.dir=t[i+2];
+      i++;
+    }
+  }
+  plots.forEach(p=>{if(p.id==='K')p.dir='K'});
+  const m=full.match(/Area\(Enumerated\)\s+((?:\d+\.?\d*\s+)+)/);
+  const totals=m?m[1].trim().split(/\s+/).map(Number):[];
+  const v=full.match(/Zone Area\s*:\s*([^()]+?)\s*(?:\(|Plot)/);
+  const c=full.match(/Cluster No\s*:\s*(\d+)/);
+  return{village:v?v[1].trim():'',cluster:c?c[1]:'',plots:plots.filter(p=>p.rows.length),totals};
+}
+
+async function readPdf(file){
+  const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+  let s='';
+  for(let i=1;i<=pdf.numPages;i++){
+    const tc=await (await pdf.getPage(i)).getTextContent();
+    s+=tc.items.map(x=>x.str).join(' ')+' ';
+  }
+  return s;
+}
+
+async function handle(file){
+  if(!file)return;
+  $('status').textContent='Reading '+file.name+'…';
+  try{
+    let text;
+    if(file.type==='application/pdf'||/\.pdf$/i.test(file.name))text=await readPdf(file);
+    else{
+      const r=await Tesseract.recognize(file,'eng',{logger:m=>{if(m.status==='recognizing text')$('status').textContent='Reading photo… '+Math.round(m.progress*100)+'%'}});
+      text=r.data.text;
+    }
+    load(text);
+  }catch(e){$('status').textContent='Could not read this file: '+e.message+'. Try the paste-text option below.'}
+}
+
+function load(text){
+  D=parse(text);
+  if(!D.plots.length){$('status').textContent='No survey numbers found. Check the file is the Cluster Details page.';return;}
+  const n=D.plots.reduce((a,p)=>a+p.rows.length,0);
+  $('status').textContent='Found '+D.plots.length+' plots and '+n+' survey rows. Check the totals, fix anything marked red.';
+  $('meta').innerHTML='<span>Village: <b>'+(D.village||'?')+'</b></span><span>Cluster: <b>'+(D.cluster||'?')+'</b></span>';
+  render();$('bm').hidden=false;
+}
+
+function render(){
+  const out=$('out');out.innerHTML='';
+  D.plots.forEach((pl,pi)=>{
+    const box=document.createElement('div');box.className='plot';
+    box.innerHTML='<div class="ph"><span>'+pl.id+' &rarr; direction</span><input value="'+pl.dir+'" aria-label="Direction"><span class="tot"></span></div><table><thead><tr><th>Survey No</th><th>Sub Div</th><th>Area (cents)</th><th></th></tr></thead><tbody></tbody></table><button class="sec">Add row</button>';
+    box.querySelector('.ph input').oninput=e=>{pl.dir=e.target.value.trim().toUpperCase();sync()};
+    const tb=box.querySelector('tbody');
+    const draw=()=>{
+      tb.innerHTML='';
+      pl.rows.forEach((r,ri)=>{
+        const tr=document.createElement('tr');
+        ['s','sd','a'].forEach(k=>{
+          const td=document.createElement('td'),inp=document.createElement('input');
+          inp.value=r[k];inp.setAttribute('aria-label',k);
+          inp.oninput=()=>{r[k]=inp.value.trim();upd(pi);sync()};
+          td.appendChild(inp);tr.appendChild(td);
+        });
+        const x=document.createElement('td');x.className='x';
+        x.innerHTML='<button title="Remove row">&times;</button>';
+        x.firstChild.onclick=()=>{pl.rows.splice(ri,1);draw();upd(pi);sync()};
+        tr.appendChild(x);tb.appendChild(tr);
+      });
+    };
+    box.querySelector('.sec').onclick=()=>{pl.rows.push({s:'',sd:'',a:''});draw()};
+    draw();out.appendChild(box);pl._box=box;upd(pi);
+  });
+  sync();
+}
+
+function upd(pi){
+  const pl=D.plots[pi],sum=pl.rows.reduce((a,r)=>a+(parseFloat(r.a)||0),0);
+  const exp=D.totals[pi],el=pl._box.querySelector('.tot');
+  const s=sum.toFixed(2);
+  if(exp==null||isNaN(exp))el.innerHTML='Total '+s;
+  else if(Math.abs(sum-exp)<0.015)el.innerHTML='<span class="good">Total '+s+' matches PDF</span>';
+  else el.innerHTML='<span class="bad">Total '+s+' but PDF says '+exp.toFixed(2)+'</span>';
+}
+
+function payload(){
+  const plots={};
+  D.plots.forEach(p=>{plots[p.dir||p.id]=p.rows.filter(r=>r.s).map(r=>({s:r.s,sd:r.sd,a:r.a}))});
+  return JSON.stringify({village:D.village,cluster:D.cluster,plots});
+}
+function sync(){$('json').value=payload()}
+
+$('copy').onclick=async()=>{
+  sync();
+  try{await navigator.clipboard.writeText($('json').value);$('copied').textContent='Copied'}
+  catch(e){$('json').hidden=false;$('json').select();$('copied').textContent='Copy the text below'}
+};
+$('f').onchange=e=>handle(e.target.files[0]);
+$('pb').onclick=()=>load($('paste').value);
+const dz=$('drop');
+['dragover','dragenter'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add('over')}));
+['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove('over')}));
+dz.addEventListener('drop',e=>handle(e.dataTransfer.files[0]));
+
+/* Runs on the portal page when the bookmark is clicked */
+function filler(){
+  if(document.getElementById('cf-panel'))return;
+  const p=document.createElement('div');p.id='cf-panel';
+  p.style.cssText='position:fixed;right:12px;bottom:12px;z-index:2147483647;background:#fff;color:#000;border:2px solid #06307a;border-radius:10px;padding:10px;width:280px;font:13px sans-serif;box-shadow:0 4px 20px #0006';
+  p.innerHTML='<b>Cluster Filler</b><a id="cf-x" style="float:right;cursor:pointer">&#10005;</a><textarea id="cf-t" rows="4" style="width:100%;margin:6px 0" placeholder="Paste copied data here"></textarea><select id="cf-p" style="width:60%"></select> <button id="cf-go" style="padding:4px 12px">Fill</button><div id="cf-m" style="margin-top:6px"></div>';
+  document.body.appendChild(p);
+  const $=id=>document.getElementById(id),msg=t=>{$('cf-m').textContent=t},sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  let D=null;
+  $('cf-x').onclick=()=>p.remove();
+  $('cf-t').oninput=()=>{try{D=JSON.parse($('cf-t').value);$('cf-p').innerHTML=Object.keys(D.plots).map(k=>'<option>'+k+'</option>').join('');msg('Loaded '+Object.keys(D.plots).length+' plots')}catch(e){msg('Not valid data')}};
+  const setV=(el,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,v);['input','change','blur'].forEach(e=>el.dispatchEvent(new Event(e,{bubbles:true})))};
+  const kind=el=>{
+    let t=(el.placeholder||el.getAttribute('aria-label')||el.name||el.id||'');
+    if(el.labels&&el.labels[0])t+=' '+el.labels[0].textContent;
+    let n=el.parentElement;
+    for(let i=0;i<3&&n;i++,n=n.parentElement){const l=n.querySelector('label,legend');if(l){t+=' '+l.textContent;break}}
+    t=t.toLowerCase();
+    if(t.includes('enum'))return'e';
+    if(t.includes('sub'))return'sd';
+    if(t.includes('survey'))return'sv';
+    if(t.includes('area'))return'a';
+    return null;
+  };
+  const cards=()=>{
+    const res=[];
+    [...document.querySelectorAll('button')].filter(b=>/add row/i.test(b.textContent)&&!p.contains(b)).forEach(b=>{
+      let n=b.parentElement;
+      while(n&&n!==document.body&&!/keyplot|side plot/i.test(n.innerText||''))n=n.parentElement;
+      if(!n)return;
+      const tx=n.innerText,key=/keyplot/i.test(tx.split('\n').slice(0,3).join(' '))?'K':((tx.match(/Side Plot\s*-?\s*([A-Z]\d*)/i)||[])[1]||'').toUpperCase();
+      res.push({key,card:n,btn:b});
+    });
+    return res;
+  };
+  const rowsOf=card=>{
+    const rows=[];let r={};
+    [...card.querySelectorAll('input')].forEach(el=>{
+      const k=kind(el);if(!k)return;
+      if(r[k]){rows.push(r);r={}}
+      r[k]=el;
+    });
+    if(Object.keys(r).length)rows.push(r);
+    return rows;
+  };
+  $('cf-go').onclick=async()=>{
+    if(!D)return msg('Paste the data first');
+    const key=$('cf-p').value,list=D.plots[key];
+    const c=cards().find(x=>x.key===key);
+    if(!c)return msg('Select '+key+' in the Side Plot dropdown first');
+    let done=0;
+    for(const it of list){
+      let row=rowsOf(c.card).find(r=>r.sv&&!r.sv.value);
+      if(!row){
+        if(c.btn.disabled)return msg('Add Row is disabled. Filled '+done+' of '+list.length);
+        c.btn.click();await sleep(500);
+        row=rowsOf(c.card).find(r=>r.sv&&!r.sv.value);
+        if(!row)return msg('Could not find the new row. Filled '+done);
+      }
+      setV(row.sv,it.s);if(row.sd)setV(row.sd,it.sd);if(row.a)setV(row.a,it.a);if(row.e)setV(row.e,it.a);
+      done++;await sleep(150);
+    }
+    msg('Filled '+done+' rows into '+key+'. Check the total.');
+  };
+}
+$('bml').href='javascript:'+encodeURIComponent('('+filler.toString()+')()');
+$('bml').onclick=e=>{e.preventDefault();alert('Drag this button to your bookmarks bar instead of clicking it.')};
+</script>
+</body>
+</html>
